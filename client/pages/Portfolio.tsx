@@ -470,8 +470,8 @@ export default function Portfolio() {
                   "radial-gradient(ellipse 50% 40% at 50% 40%, rgba(37,99,235,0.18), transparent 70%)",
               }}
             />
-            {PHONE_GRID.map((phone) => (
-              <TiltedPhone key={phone.key} {...phone} />
+            {PHONE_GRID.map(({ key, ...phone }) => (
+              <TiltedPhone key={key} {...phone} />
             ))}
           </div>
         </section>
