@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import {
   ArrowDownRight,
@@ -13,7 +13,12 @@ import {
 import { useTheme } from "next-themes";
 import { toast } from "sonner";
 import { ThemeToggle } from "@/components/theme-toggle";
+import { actionError, useEnglishTrade } from "@/hooks/use-english-trade";
 import { getDashboardChartTheme } from "@/lib/dashboard-theme";
+import {
+  englishTradeMessages,
+  isQuoteSymbol,
+} from "@/lib/english-trade-api";
 import { tradeCopy, type TradeLocale } from "@/lib/trade-copy";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
@@ -98,14 +103,28 @@ const CHART_BY_SYMBOL: Record<string, { time: string; price: number }[]> = {
 
 type OrderBookRow = { price: number; size: number };
 
-function buildOrderBook(mid: number): { asks: OrderBookRow[]; bids: OrderBookRow[] } {
+function buildOrderBook(
+  mid: number,
+  random: () => number = Math.random,
+): { asks: OrderBookRow[]; bids: OrderBookRow[] } {
   const asks: OrderBookRow[] = [];
   const bids: OrderBookRow[] = [];
   for (let i = 1; i <= 5; i++) {
-    asks.push({ price: mid + i * 0.05, size: Math.round(120 + Math.random() * 400) });
-    bids.push({ price: mid - i * 0.05, size: Math.round(120 + Math.random() * 400) });
+    asks.push({ price: mid + i * 0.05, size: Math.round(120 + random() * 400) });
+    bids.push({ price: mid - i * 0.05, size: Math.round(120 + random() * 400) });
   }
   return { asks: asks.reverse(), bids };
+}
+
+function seededRandom(symbolId: string) {
+  let seed = 0;
+  for (const char of symbolId) seed = (seed * 31 + char.charCodeAt(0)) >>> 0;
+  return () => {
+    seed = (seed + 0x6d2b79f5) | 0;
+    let value = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+    value = (value + Math.imul(value ^ (value >>> 7), 61 | value)) ^ value;
+    return ((value ^ (value >>> 14)) >>> 0) / 4294967296;
+  };
 }
 
 const HOLDINGS = [
@@ -148,11 +167,19 @@ function formatUsdCompact(n: number) {
   return formatUsd(n);
 }
 
-export default function Trade({ locale = "ko" }: { locale?: TradeLocale }) {
+export default function Trade({
+  locale = "ko",
+  initialTab = "order",
+}: {
+  locale?: TradeLocale;
+  initialTab?: MobileTab;
+}) {
   const t = tradeCopy[locale];
+  const live = useEnglishTrade(locale === "en");
   const { resolvedTheme } = useTheme();
   const isDark = resolvedTheme === "dark";
   const chartTheme = getDashboardChartTheme(isDark);
+  const pricedSymbol = useRef<string | null>(null);
 
   useEffect(() => {
     const previous = document.documentElement.lang;
@@ -162,31 +189,89 @@ export default function Trade({ locale = "ko" }: { locale?: TradeLocale }) {
     };
   }, [locale]);
 
-  const [tab, setTab] = useState<MobileTab>("order");
+  const [tab, setTab] = useState<MobileTab>(initialTab);
   const [symbolId, setSymbolId] = useState("NVDA");
   const [side, setSide] = useState<"buy" | "sell">("buy");
   const [orderType, setOrderType] = useState<"market" | "limit">("limit");
   const [quantity, setQuantity] = useState("10");
-  const [limitPrice, setLimitPrice] = useState(SYMBOLS[0].price.toFixed(2));
+  const [limitPrice, setLimitPrice] = useState(
+    locale === "en" ? "" : SYMBOLS[0].price.toFixed(2),
+  );
 
-  const symbol = SYMBOLS.find((s) => s.id === symbolId) ?? SYMBOLS[0];
-  const chartData = CHART_BY_SYMBOL[symbolId] ?? CHART_BY_SYMBOL.NVDA;
-  const orderBook = useMemo(() => buildOrderBook(symbol.price), [symbolId, symbol.price]);
+  const staticSymbol = SYMBOLS.find((s) => s.id === symbolId) ?? SYMBOLS[0];
+  const liveQuote =
+    locale === "en"
+      ? live.quotes.find((quote) => quote.symbol === symbolId)
+      : undefined;
+  const symbol = liveQuote
+    ? {
+        id: liveQuote.symbol,
+        name: liveQuote.name,
+        price: liveQuote.price,
+        change: liveQuote.change,
+        changePct: liveQuote.changePct,
+      }
+    : staticSymbol;
+  const priceReady = locale === "ko" || (live.ready && liveQuote != null);
+  const shownPrice = priceReady ? symbol.price : null;
+  const chartData =
+    locale === "ko"
+      ? (CHART_BY_SYMBOL[symbolId] ?? CHART_BY_SYMBOL.NVDA)
+      : live.charts && isQuoteSymbol(symbolId)
+        ? live.charts[symbolId]
+        : [];
+  const orderBook = useMemo(
+    () =>
+      buildOrderBook(
+        shownPrice ?? staticSymbol.price,
+        locale === "en" ? seededRandom(symbolId) : Math.random,
+      ),
+    [locale, shownPrice, staticSymbol.price, symbolId],
+  );
 
   const qtyNum = Math.max(0, Number(quantity) || 0);
+  const referencePrice = shownPrice ?? staticSymbol.price;
   const priceNum =
     orderType === "market"
-      ? symbol.price
-      : Math.max(0, Number(limitPrice) || symbol.price);
+      ? referencePrice
+      : Math.max(0, Number(limitPrice) || referencePrice);
   const estimatedTotal = qtyNum * priceNum;
-  const buyingPower = 124_580_000;
-  const availableShares = HOLDINGS.find((h) => h.symbol === symbolId)?.qty ?? 0;
+  const buyingPowerKrw = 124_580_000;
+  const buyingPowerUsd = live.buyingPower ?? 0;
+  const holdingCards = locale === "ko" ? HOLDINGS : (live.holdings ?? []);
+  const orderCards = locale === "ko" ? RECENT_ORDERS : (live.orders ?? []);
+  const availableShares =
+    locale === "ko"
+      ? (HOLDINGS.find((h) => h.symbol === symbolId)?.qty ?? 0)
+      : (live.holdings?.find((holding) => holding.symbol === symbolId)?.available ?? 0);
   const isUp = symbol.change >= 0;
+  const connectionLabel = {
+    connecting: englishTradeMessages.connecting,
+    live: englishTradeMessages.live,
+    reconnecting: englishTradeMessages.reconnecting,
+    offline: englishTradeMessages.offline,
+  }[live.link];
+  const buyingPowerText =
+    locale === "ko"
+      ? formatKrw(buyingPowerKrw)
+      : live.buyingPower == null
+        ? "—"
+        : formatUsd(live.buyingPower);
+
+  useEffect(() => {
+    if (locale !== "en" || shownPrice == null) return;
+    if (pricedSymbol.current === symbolId) return;
+    pricedSymbol.current = symbolId;
+    setLimitPrice(shownPrice.toFixed(2));
+  }, [locale, shownPrice, symbolId]);
 
   const handleSymbolChange = (id: string) => {
     setSymbolId(id);
-    const next = SYMBOLS.find((s) => s.id === id);
-    if (next) setLimitPrice(next.price.toFixed(2));
+    pricedSymbol.current = null;
+    if (locale === "ko") {
+      const next = SYMBOLS.find((s) => s.id === id);
+      if (next) setLimitPrice(next.price.toFixed(2));
+    }
   };
 
   const handleSubmit = () => {
@@ -203,12 +288,57 @@ export default function Trade({ locale = "ko" }: { locale?: TradeLocale }) {
       return;
     }
 
-    toast.success(
-      side === "buy" ? t.toastBuy(symbol.id, qtyNum) : t.toastSell(symbol.id, qtyNum),
-      {
-        description: `${orderType === "market" ? t.market : t.limit} · ${formatUsd(estimatedTotal)}`,
-      },
-    );
+    if (locale !== "en") {
+      toast.success(
+        side === "buy" ? t.toastBuy(symbol.id, qtyNum) : t.toastSell(symbol.id, qtyNum),
+        {
+          description: `${orderType === "market" ? t.market : t.limit} · ${formatUsd(estimatedTotal)}`,
+        },
+      );
+      return;
+    }
+
+    if (!priceReady || live.submitting) {
+      if (!priceReady) toast.error(englishTradeMessages.waiting);
+      return;
+    }
+
+    const submitted = {
+      symbol: symbol.id,
+      side,
+      type: orderType,
+      quantity: qtyNum,
+      ...(orderType === "limit" ? { limitPrice: Number(limitPrice) } : {}),
+    };
+    const submittedTotal = estimatedTotal;
+    void live.submit(submitted).then((result) => {
+      const message = actionError(result);
+      if (message) {
+        toast.error(message);
+        return;
+      }
+      if (result.ok === false) return;
+      toast.success(
+        submitted.side === "buy"
+          ? t.toastBuy(submitted.symbol, submitted.quantity)
+          : t.toastSell(submitted.symbol, submitted.quantity),
+        {
+          description: `${submitted.type === "market" ? t.market : t.limit} · ${formatUsd(submittedTotal)}`,
+        },
+      );
+    });
+  };
+
+  const handleCancel = (orderId: string) => {
+    void live.cancel(orderId).then((result) => {
+      const message = actionError(result);
+      if (message) {
+        toast.error(message);
+        return;
+      }
+      if (result.ok === false) return;
+      toast.success(englishTradeMessages.cancelledOrder);
+    });
   };
 
   const maxAskSize = Math.max(...orderBook.asks.map((r) => r.size));
@@ -274,33 +404,47 @@ export default function Trade({ locale = "ko" }: { locale?: TradeLocale }) {
           <div className="border-t border-subtle px-6 pb-4 pt-4">
             <div className="flex items-end justify-between">
               <div>
-                <p className="text-xs leading-4 text-muted-foreground">{symbol.name}</p>
+                <p className="text-xs leading-4 text-muted-foreground" role={locale === "en" ? "status" : undefined}>
+                  {symbol.name}
+                  {locale === "en" ? ` · ${connectionLabel}` : ""}
+                </p>
                 <p className="font-display text-2xl font-bold leading-8 tabular-nums">
-                  {formatUsd(symbol.price)}
+                  {shownPrice == null ? "—" : formatUsd(shownPrice)}
                 </p>
               </div>
               <span
                 className={cn(
                   "inline-flex items-center gap-2 rounded-lg px-2 py-2 text-sm font-bold leading-6 tabular-nums",
-                  isUp ? "trade-buy-muted" : "trade-sell-muted",
+                  shownPrice == null
+                    ? "bg-muted text-muted-foreground"
+                    : isUp
+                      ? "trade-buy-muted"
+                      : "trade-sell-muted",
                 )}
               >
-                {isUp ? (
-                  <ArrowUpRight className="h-4 w-4" />
-                ) : (
-                  <ArrowDownRight className="h-4 w-4" />
-                )}
-                {isUp ? "+" : ""}
-                {symbol.changePct.toFixed(2)}%
+                {shownPrice != null &&
+                  (isUp ? (
+                    <ArrowUpRight className="h-4 w-4" />
+                  ) : (
+                    <ArrowDownRight className="h-4 w-4" />
+                  ))}
+                {shownPrice == null
+                  ? "—"
+                  : `${isUp ? "+" : ""}${symbol.changePct.toFixed(2)}%`}
               </span>
             </div>
             <div className="mt-2 flex items-center gap-2 rounded-lg bg-muted/40 px-4 py-2 text-xs leading-4">
               <Wallet className="h-4 w-4 shrink-0 text-muted-foreground" />
               <span className="text-muted-foreground">{t.buyingPower}</span>
               <span className="ml-auto font-semibold tabular-nums">
-                {locale === "ko" ? formatKrw(buyingPower) : formatUsd(buyingPower / 1300)}
+                {buyingPowerText}
               </span>
             </div>
+            {locale === "en" && live.notice && (
+              <p className="mt-2 text-xs leading-4 text-muted-foreground" role="alert">
+                {live.notice}
+              </p>
+            )}
           </div>
         </header>
 
@@ -325,6 +469,11 @@ export default function Trade({ locale = "ko" }: { locale?: TradeLocale }) {
                 ))}
               </div>
               <div className="glass-panel-sm h-[52vh] min-h-72 p-4">
+                {chartData.length === 0 ? (
+                  <p className="text-xs leading-4 text-muted-foreground">
+                    {englishTradeMessages.connecting}
+                  </p>
+                ) : (
                 <ResponsiveContainer width="100%" height="100%">
                   <AreaChart data={chartData} margin={{ top: 8, right: 8, left: 0, bottom: 0 }}>
                     <defs>
@@ -373,11 +522,18 @@ export default function Trade({ locale = "ko" }: { locale?: TradeLocale }) {
                     />
                   </AreaChart>
                 </ResponsiveContainer>
+                )}
               </div>
             </div>
           )}
 
-          {tab === "book" && (
+          {tab === "book" && shownPrice == null && (
+            <p className="px-4 py-4 text-xs leading-4 text-muted-foreground">
+              {englishTradeMessages.connecting}
+            </p>
+          )}
+
+          {tab === "book" && shownPrice != null && (
             <div className="glass-panel-sm p-4 text-xs leading-4">
               <div className="mb-4 grid grid-cols-3 text-center text-xs font-semibold uppercase leading-4 tracking-wide text-muted-foreground">
                 <span>{t.bookSide}</span>
@@ -408,7 +564,7 @@ export default function Trade({ locale = "ko" }: { locale?: TradeLocale }) {
               </div>
               <div className="my-2 border-y border-subtle py-2 text-center">
                 <span className="font-display text-lg font-bold tabular-nums">
-                  {formatUsd(symbol.price)}
+                  {formatUsd(shownPrice)}
                 </span>
               </div>
               <div className="space-y-0">
@@ -544,7 +700,8 @@ export default function Trade({ locale = "ko" }: { locale?: TradeLocale }) {
                           if (side === "sell" && availableShares > 0) {
                             setQuantity(String(Math.floor((availableShares * pct) / 100)));
                           } else if (side === "buy" && priceNum > 0) {
-                            const maxQty = Math.floor(buyingPower / 1300 / priceNum);
+                            const budget = locale === "ko" ? buyingPowerKrw / 1300 : buyingPowerUsd;
+                            const maxQty = Math.floor(budget / priceNum);
                             setQuantity(
                               String(Math.max(1, Math.floor((maxQty * pct) / 100))),
                             );
@@ -575,7 +732,15 @@ export default function Trade({ locale = "ko" }: { locale?: TradeLocale }) {
               <div>
                 <p className="section-label mb-2 px-0">{t.holdings}</p>
                 <div className="flex gap-2 overflow-x-auto pb-2 [-ms-overflow-style:none] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
-                  {HOLDINGS.map((h) => (
+                  {locale === "en" && live.holdings === null ? (
+                    <p className="text-xs leading-4 text-muted-foreground">
+                      {live.notice ?? englishTradeMessages.loadingPositions}
+                    </p>
+                  ) : holdingCards.length === 0 ? (
+                    <p className="text-xs leading-4 text-muted-foreground">
+                      {englishTradeMessages.noHoldings}
+                    </p>
+                  ) : holdingCards.map((h) => (
                     <button
                       key={h.symbol}
                       type="button"
@@ -599,7 +764,15 @@ export default function Trade({ locale = "ko" }: { locale?: TradeLocale }) {
           {tab === "history" && (
             <div className="space-y-4">
               <p className="section-label px-0">{t.recentOrders}</p>
-              {RECENT_ORDERS.map((o) => (
+              {locale === "en" && live.orders === null ? (
+                <p className="text-xs leading-4 text-muted-foreground">
+                  {live.notice ?? englishTradeMessages.loadingOrders}
+                </p>
+              ) : orderCards.length === 0 ? (
+                <p className="text-xs leading-4 text-muted-foreground">
+                  {englishTradeMessages.noOrders}
+                </p>
+              ) : orderCards.map((o) => (
                 <div
                   key={o.id}
                   className="glass-panel-sm flex items-center gap-4 p-4"
@@ -621,7 +794,21 @@ export default function Trade({ locale = "ko" }: { locale?: TradeLocale }) {
                       <span>{t.shares(o.qty)} · {o.id}</span>
                       <span className="inline-flex items-center gap-1">
                         {o.status === "open" && <Clock className="h-4 w-4" />}
-                        {t.status[o.status]}
+                        {o.status === "cancelled"
+                          ? englishTradeMessages.cancelled
+                          : t.status[o.status === "filled" ? "filled" : "open"]}
+                        {locale === "en" && o.status === "open" && (
+                          <button
+                            type="button"
+                            className="text-xs font-semibold leading-4 text-muted-foreground"
+                            onClick={() => handleCancel(o.id)}
+                            disabled={live.cancellingId === o.id}
+                          >
+                            {live.cancellingId === o.id
+                              ? englishTradeMessages.cancelling
+                              : englishTradeMessages.cancel}
+                          </button>
+                        )}
                       </span>
                     </div>
                   </div>
@@ -629,7 +816,7 @@ export default function Trade({ locale = "ko" }: { locale?: TradeLocale }) {
               ))}
 
               <p className="section-label mt-4 px-0">{t.positions}</p>
-              {HOLDINGS.map((h) => (
+              {(locale === "ko" ? HOLDINGS : holdingCards).map((h) => (
                 <button
                   key={h.symbol}
                   type="button"
@@ -676,8 +863,13 @@ export default function Trade({ locale = "ko" }: { locale?: TradeLocale }) {
                   : "shadow-primary/30",
               )}
               onClick={handleSubmit}
+              disabled={locale === "en" && live.submitting}
             >
-              {side === "buy" ? t.submitBuy : t.submitSell}
+              {locale === "en" && live.submitting
+                ? englishTradeMessages.submitting
+                : side === "buy"
+                  ? t.submitBuy
+                  : t.submitSell}
             </Button>
           </div>
         )}

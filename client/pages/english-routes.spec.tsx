@@ -29,10 +29,34 @@ describe("english page routes", () => {
     const korean = renderToStaticMarkup(
       createElement(MemoryRouter, null, createElement(Trade, { locale: "ko" })),
     );
+    const englishHistory = renderToStaticMarkup(
+      createElement(
+        MemoryRouter,
+        null,
+        createElement(Trade, { locale: "en", initialTab: "history" }),
+      ),
+    );
+    const koreanHistory = renderToStaticMarkup(
+      createElement(
+        MemoryRouter,
+        null,
+        createElement(Trade, { locale: "ko", initialTab: "history" }),
+      ),
+    );
 
     expect(english).toContain("Place buy order");
+    expect(english).toContain("Connecting");
+    expect(english).toContain("trade-mobile-shell");
+    expect(english).toContain("trade-mobile-nav");
     expect(english).not.toContain("매수 주문하기");
+    expect(english).not.toContain("$892.40");
+    expect(englishHistory).toContain("Loading orders…");
+    expect(englishHistory).not.toContain("ORD-2841");
     expect(korean).toContain("매수 주문하기");
+    expect(korean).toContain("$892.40");
+    expect(korean).toContain("trade-mobile-shell");
+    expect(korean).not.toContain("Connecting");
+    expect(koreanHistory).toContain("ORD-2841");
   });
 
   it("renders the English portfolio case study", () => {
