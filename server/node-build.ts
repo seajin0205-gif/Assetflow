@@ -5,6 +5,8 @@ import type { Express } from "express";
 import * as express from "express";
 import { assertProductionCors } from "./http/cors";
 import { createServer } from "./index";
+
+export { createServer };
 import {
   closeSharedDatabase,
   DatabaseConfigurationError,
