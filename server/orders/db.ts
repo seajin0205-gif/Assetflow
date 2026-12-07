@@ -25,14 +25,22 @@ export class DatabaseConfigurationError extends Error {
 }
 
 /**
+ * Vercel functions can write only under /tmp, and that file belongs to one
+ * running instance. It is not a shared database across instances.
+ */
+export const VERCEL_DATABASE_PATH = "/tmp/assetflow-orders.sqlite";
+
+/**
  * File path from ORDER_DB_PATH. Production refuses to fall back to memory.
  * Development and tests still get `:memory:` when the variable is unset.
+ * Vercel uses a file under /tmp when ORDER_DB_PATH is unset.
  */
 export function databasePathFromEnv(
   env: NodeJS.ProcessEnv = process.env,
 ): string {
   const configured = env.ORDER_DB_PATH?.trim();
   if (configured) return configured;
+  if (env.VERCEL === "1") return VERCEL_DATABASE_PATH;
   if (env.NODE_ENV === "production") {
     throw new DatabaseConfigurationError(
       "ORDER_DB_PATH is required in production. Refusing to start with an in-memory database.",

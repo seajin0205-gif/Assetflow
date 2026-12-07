@@ -1,6 +1,10 @@
 import type { RequestHandler } from "express";
 import { CSRF_HEADER_NAME, CSRF_HEADER_VALUE } from "../../shared/api";
-import { isOriginPermitted, resolveCorsPolicy } from "../http/cors";
+import {
+  isOriginPermitted,
+  requestHost,
+  resolveCorsPolicy,
+} from "../http/cors";
 import { problem, sendProblem } from "../http/problem";
 
 const SAFE_METHODS = new Set(["GET", "HEAD", "OPTIONS"]);
@@ -21,7 +25,8 @@ export function csrfProtection(
     }
     const origin = req.get("Origin");
     const headerOk = req.get(CSRF_HEADER_NAME) === CSRF_HEADER_VALUE;
-    const originOk = !origin || isOriginPermitted(origin, policy);
+    const originOk =
+      !origin || isOriginPermitted(origin, policy, requestHost(req));
     if (!headerOk || !originOk) {
       sendProblem(
         res,

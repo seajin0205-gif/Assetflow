@@ -7,7 +7,12 @@ import { afterEach, describe, expect, it } from "vitest";
 import { createServer } from "../index";
 import { openDemoSession, withSession } from "../testing/session";
 import { resetQuoteBoard } from "../quotes/engine";
-import { closeDatabase, createDatabase, databasePathFromEnv } from "./db";
+import {
+  VERCEL_DATABASE_PATH,
+  closeDatabase,
+  createDatabase,
+  databasePathFromEnv,
+} from "./db";
 
 const servers: Server[] = [];
 const directories: string[] = [];
@@ -41,6 +46,19 @@ describe("database path", () => {
     expect(() =>
       databasePathFromEnv({ NODE_ENV: "production", ORDER_DB_PATH: "  " }),
     ).toThrow(/ORDER_DB_PATH/);
+  });
+
+  it("uses the instance file on Vercel when ORDER_DB_PATH is unset", () => {
+    expect(
+      databasePathFromEnv({ NODE_ENV: "production", VERCEL: "1" }),
+    ).toBe(VERCEL_DATABASE_PATH);
+    expect(
+      databasePathFromEnv({
+        NODE_ENV: "production",
+        VERCEL: "1",
+        ORDER_DB_PATH: "  /data/orders.sqlite  ",
+      }),
+    ).toBe("/data/orders.sqlite");
   });
 
   it("uses a trimmed file path when ORDER_DB_PATH is set", () => {

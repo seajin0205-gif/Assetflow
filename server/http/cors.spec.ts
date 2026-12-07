@@ -49,6 +49,12 @@ describe("CORS policy", () => {
     ).toThrow(/trailing slash/);
   });
 
+  it("allows only the deployment host on Vercel when CORS_ORIGIN is unset", () => {
+    expect(
+      resolveCorsPolicy({ NODE_ENV: "production", VERCEL: "1" }),
+    ).toEqual({ mode: "same-host" });
+  });
+
   it("accepts a comma-separated allowlist", () => {
     expect(
       resolveCorsPolicy({
@@ -118,6 +124,38 @@ describe("CORS requests", () => {
     expect(account.headers.get("access-control-allow-origin")).toBeNull();
   });
 
+  it("reflects the Vercel host and rejects a different origin", async () => {
+    const host = "assetflow-amber-one.vercel.app";
+    const url = await listen(undefined, {
+      NODE_ENV: "production",
+      VERCEL: "1",
+    });
+    const same = await fetch(`${url}/api/quotes`, {
+      headers: {
+        Origin: `https://${host}`,
+        "x-forwarded-host": host,
+      },
+    });
+    const other = await fetch(`${url}/api/orders`, {
+      method: "POST",
+      headers: {
+        Origin: "https://evil.example",
+        "x-forwarded-host": host,
+        "Content-Type": "application/json",
+        "X-Assetflow-Request": "1",
+      },
+      body: "{}",
+    });
+
+    expect(same.status).toBe(200);
+    expect(same.headers.get("access-control-allow-origin")).toBe(
+      `https://${host}`,
+    );
+    expect(same.headers.get("access-control-allow-credentials")).toBe("true");
+    expect(other.status).toBe(403);
+    expect(other.headers.get("access-control-allow-origin")).toBeNull();
+  });
+
   it("reflects localhost and credentials when development CORS is unset", async () => {
     const url = await listen("");
     const response = await fetch(`${url}/api/ping`, {
@@ -139,9 +177,13 @@ describe("CORS requests", () => {
   });
 });
 
-async function listen(corsOrigin?: string): Promise<string> {
+async function listen(
+  corsOrigin?: string,
+  env?: NodeJS.ProcessEnv,
+): Promise<string> {
   const app = createServer({
     database: createDatabase(),
+    ...(env ? { env } : {}),
     ...(corsOrigin === undefined ? {} : { corsOrigin }),
   });
   const server = createHttpServer(app);

@@ -21,15 +21,18 @@ export type ServerOptions = {
   demoAuth?: boolean;
   /** Overrides the login and registration limit. Tests use a small window. */
   authRateLimit?: number;
+  /** Full environment for CORS and sessions. Tests use this for Vercel mode. */
+  env?: NodeJS.ProcessEnv;
 };
 
 export function createServer(options: ServerOptions = {}) {
   const app = express();
   const database = options.database ?? getSharedDatabase();
   const corsEnv =
-    options.corsOrigin === undefined
+    options.env ??
+    (options.corsOrigin === undefined
       ? process.env
-      : { ...process.env, CORS_ORIGIN: options.corsOrigin };
+      : { ...process.env, CORS_ORIGIN: options.corsOrigin });
 
   // Middleware
   app.use(createCorsMiddleware(corsEnv));

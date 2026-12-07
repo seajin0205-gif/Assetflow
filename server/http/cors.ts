@@ -10,7 +10,8 @@ export class CorsConfigurationError extends Error {
 
 export type CorsPolicy =
   | { mode: "development" }
-  | { mode: "allowlist"; origins: string[] };
+  | { mode: "allowlist"; origins: string[] }
+  | { mode: "same-host" };
 
 const ALLOWED_HEADERS = [
   "Content-Type",
@@ -29,6 +30,9 @@ export function resolveCorsPolicy(
 ): CorsPolicy {
   const raw = env.CORS_ORIGIN?.trim() ?? "";
   if (!raw) {
+    // The Vercel site calls /api on its own host. Preview URLs change, so the
+    // allowlist is the request host instead of a wildcard.
+    if (env.VERCEL === "1") return { mode: "same-host" };
     if (isProduction(env)) {
       throw new CorsConfigurationError(
         "CORS_ORIGIN is required in production. Refusing to allow every origin.",
@@ -37,6 +41,13 @@ export function resolveCorsPolicy(
     return { mode: "development" };
   }
   return { mode: "allowlist", origins: parseCorsOrigins(raw) };
+}
+
+export function requestHost(req: {
+  get(name: string): string | undefined;
+}): string {
+  const forwarded = req.get("x-forwarded-host")?.split(",")[0]?.trim();
+  return forwarded || req.get("host")?.trim() || "";
 }
 
 /** Production entry always names its frontend origins, even if NODE_ENV was not set. */
@@ -63,8 +74,20 @@ export function isLocalDevOrigin(origin: string): boolean {
   }
 }
 
-export function isOriginPermitted(origin: string, policy: CorsPolicy): boolean {
+export function isOriginPermitted(
+  origin: string,
+  policy: CorsPolicy,
+  host = "",
+): boolean {
   if (policy.mode === "allowlist") return policy.origins.includes(origin);
+  if (policy.mode === "same-host") {
+    if (!host) return false;
+    try {
+      return new URL(origin).host === host;
+    } catch {
+      return false;
+    }
+  }
   return isLocalDevOrigin(origin);
 }
 
@@ -72,6 +95,7 @@ export function createCorsMiddleware(
   env: NodeJS.ProcessEnv = process.env,
 ): RequestHandler {
   const policy = resolveCorsPolicy(env);
+  if (policy.mode === "same-host") return sameHostCors(policy);
   const options: CorsOptions = {
     origin(origin, callback) {
       if (!origin) {
@@ -90,6 +114,28 @@ export function createCorsMiddleware(
     exposedHeaders: ["Idempotent-Replayed"],
   };
   return cors(options);
+}
+
+function sameHostCors(policy: CorsPolicy): RequestHandler {
+  return (req, res, next) => {
+    const origin = req.get("Origin");
+    if (origin && isOriginPermitted(origin, policy, requestHost(req))) {
+      res.setHeader("Access-Control-Allow-Origin", origin);
+      res.setHeader("Vary", "Origin");
+      res.setHeader("Access-Control-Allow-Credentials", "true");
+      res.setHeader("Access-Control-Expose-Headers", "Idempotent-Replayed");
+    }
+    if (req.method.toUpperCase() === "OPTIONS") {
+      res.setHeader(
+        "Access-Control-Allow-Methods",
+        "GET,HEAD,POST,DELETE,OPTIONS",
+      );
+      res.setHeader("Access-Control-Allow-Headers", ALLOWED_HEADERS.join(","));
+      res.status(204).end();
+      return;
+    }
+    next();
+  };
 }
 
 export function parseCorsOrigins(raw: string): string[] {

@@ -25,11 +25,14 @@ export function createQuoteRouter(): Router {
       Connection: "keep-alive",
       "X-Accel-Buffering": "no",
     });
+    res.flushHeaders();
 
     const state = { closed: false };
     const send = (next: MarketSnapshot) => {
       if (state.closed || res.writableEnded) return;
       res.write(`data: ${JSON.stringify(toBoard(next))}\n\n`);
+      const flushable = res as typeof res & { flush?: () => void };
+      flushable.flush?.();
     };
     send(currentQuoteBoard());
     const unsubscribe = subscribeQuotes(send);

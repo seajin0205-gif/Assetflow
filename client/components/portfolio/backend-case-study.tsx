@@ -21,10 +21,10 @@ export const backendStatus: Record<
   "orders" | "quotes" | "database" | "events",
   CapabilityState
 > = {
-  orders: "design",
-  quotes: "design",
-  database: "design",
-  events: "design",
+  orders: "live",
+  quotes: "live",
+  database: "live",
+  events: "live",
 };
 
 const LIVE_ENDPOINTS = [
@@ -278,7 +278,7 @@ export function BackendCaseStudy() {
         <SectionIntro
           kicker="Real-time Market Data"
           title="Market data that moves with every second."
-          body="The design uses a simulated market data engine for prices and chart points. It is not a stock-exchange feed."
+          body="A simulated market data engine moves prices and chart points on this server. It is not a stock-exchange feed."
           state={backendStatus.quotes}
         />
         <SimulatedMarket />
@@ -297,7 +297,7 @@ export function BackendCaseStudy() {
         <div className="mt-8 grid gap-8 lg:grid-cols-3">
           <ProtectCard
             title="SQLite Database"
-            body="SQLite stores the designed accounts, positions, and orders. The default database is in memory. ORDER_DB_PATH switches it to a file."
+            body="SQLite stores accounts, positions, and orders. Development uses memory. ORDER_DB_PATH, and the Vercel runtime, use a file."
           />
           <ProtectCard
             title="Transaction Management"
@@ -524,9 +524,8 @@ function StatusNote() {
     <div className="mt-8 max-w-2xl rounded-3xl border border-white bg-white/90 p-8 shadow-[0_24px_48px_-24px_rgba(37,99,235,0.35)]">
       <p className="text-sm leading-6 text-slate-600">
         {designedCapabilities()
-          ? "Order management, market data, and the database on this page are an API design. They are not running on this server."
-          : "The order and quote routes on this page are live on this server."}{" "}
-        This server currently serves {liveList}.
+          ? `Order management, market data, and the database on this page are an API design. They are not running on this server. This server currently serves ${liveList}.`
+          : "Order, account, and quote routes are live on this server. Quote snapshots arrive on the server-sent stream."}
       </p>
     </div>
   );
