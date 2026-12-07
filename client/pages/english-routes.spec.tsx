@@ -16,6 +16,9 @@ describe("english page routes", () => {
     expect(app).toContain(
       '<Route path="/en/trade" element={<Trade locale="en" />} />',
     );
+    expect(app).toContain(
+      '<Route path="/en/login" element={<EnglishLogin />} />',
+    );
     expect(app).toContain('<Route path="/portfolio" element={<Portfolio />} />');
     expect(app).toContain(
       '<Route path="/en/portfolio" element={<Portfolio />} />',

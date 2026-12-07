@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { createDatabase } from "../../server/orders/db";
 import { resetQuoteBoard } from "../../server/quotes/engine";
 import { createServer } from "../../server";
+import { openDemoSession } from "../../server/testing/session";
 import {
   connectQuoteStream,
   createEnglishTradeClient,
@@ -28,8 +29,8 @@ afterEach(async () => {
 
 describe("english trade client", () => {
   it("buys, reads the order back, and replays the same idempotency key", async () => {
-    const { url } = await listen();
-    const client = createEnglishTradeClient({ baseUrl: url });
+    const { url, cookie } = await listen();
+    const client = authedClient(url, cookie);
     const key = "english-buy-0001";
     const body = {
       symbol: "AAPL",
@@ -62,8 +63,8 @@ describe("english trade client", () => {
   });
 
   it("sells shares the seeded account holds", async () => {
-    const { url } = await listen();
-    const client = createEnglishTradeClient({ baseUrl: url });
+    const { url, cookie } = await listen();
+    const client = authedClient(url, cookie);
     const placed = await client.place(
       { symbol: "NVDA", side: "sell", type: "market", quantity: 1 },
       "english-sell-0001",
@@ -84,8 +85,8 @@ describe("english trade client", () => {
   });
 
   it("cancels an open limit order and does not report a rejected cancel as success", async () => {
-    const { url } = await listen();
-    const client = createEnglishTradeClient({ baseUrl: url });
+    const { url, cookie } = await listen();
+    const client = authedClient(url, cookie);
     const placed = await client.place(
       {
         symbol: "NVDA",
@@ -237,5 +238,18 @@ async function listen() {
   );
   const address = server.address();
   if (!address || typeof address === "string") throw new Error("missing port");
-  return { url: `http://127.0.0.1:${address.port}` };
+  const url = `http://127.0.0.1:${address.port}`;
+  const cookie = await openDemoSession(url);
+  return { url, cookie };
+}
+
+function authedClient(url: string, cookie: string) {
+  return createEnglishTradeClient({
+    baseUrl: url,
+    fetch: (input, init) => {
+      const headers = new Headers(init?.headers);
+      headers.set("cookie", cookie);
+      return fetch(input, { ...init, headers });
+    },
+  });
 }

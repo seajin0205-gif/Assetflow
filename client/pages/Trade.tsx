@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Link } from "react-router-dom";
+import { Link, useNavigate } from "react-router-dom";
 import {
   ArrowDownRight,
   ArrowLeft,
@@ -175,6 +175,7 @@ export default function Trade({
   initialTab?: MobileTab;
 }) {
   const t = tradeCopy[locale];
+  const navigate = useNavigate();
   const live = useEnglishTrade(locale === "en");
   const { resolvedTheme } = useTheme();
   const isDark = resolvedTheme === "dark";
@@ -188,6 +189,12 @@ export default function Trade({
       document.documentElement.lang = previous;
     };
   }, [locale]);
+
+  useEffect(() => {
+    if (locale === "en" && live.needsSignIn) {
+      navigate("/en/login", { replace: true });
+    }
+  }, [live.needsSignIn, locale, navigate]);
 
   const [tab, setTab] = useState<MobileTab>(initialTab);
   const [symbolId, setSymbolId] = useState("NVDA");
@@ -396,6 +403,17 @@ export default function Trade({
                   EN
                 </Link>
               </nav>
+              {locale === "en" && live.signedIn && (
+                <button
+                  type="button"
+                  className="h-8 rounded-md px-2 text-xs font-semibold leading-4 text-muted-foreground hover:text-foreground"
+                  onClick={() => {
+                    void live.signOut();
+                  }}
+                >
+                  Sign out
+                </button>
+              )}
               <ThemeToggle />
             </div>
           </div>

@@ -2,10 +2,12 @@ import { createServer as createHttpServer, type Server } from "node:http";
 import { afterEach, describe, expect, it } from "vitest";
 import { ProblemError } from "../http/problem";
 import { createServer } from "../index";
+import { openDemoSession, withSession } from "../testing/session";
 import { createDatabase } from "./db";
 import { placeOrder, type PlaceOrderCommand } from "./order-service";
 
 const servers: Server[] = [];
+let sessionCookie = "";
 
 afterEach(async () => {
   await Promise.all(
@@ -223,7 +225,6 @@ describe("order placement errors", () => {
       headers: {
         "Content-Type": "application/json",
         "Idempotency-Key": "bad-json-key",
-        "X-User-Id": "demo",
       },
       body: "{",
     });
@@ -281,17 +282,18 @@ async function listen(): Promise<string> {
   );
   const address = server.address();
   if (!address || typeof address === "string") throw new Error("missing port");
-  return `http://127.0.0.1:${address.port}`;
+  const url = `http://127.0.0.1:${address.port}`;
+  sessionCookie = await openDemoSession(url);
+  return url;
 }
 
 async function post(url: string, key: string, body: Record<string, unknown>) {
   const response = await fetch(`${url}/api/orders`, {
     method: "POST",
-    headers: {
+    headers: withSession(sessionCookie, {
       "Content-Type": "application/json",
       "Idempotency-Key": key,
-      "X-User-Id": "demo",
-    },
+    }),
     body: JSON.stringify(body),
   });
   return {

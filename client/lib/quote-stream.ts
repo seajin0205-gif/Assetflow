@@ -1,4 +1,5 @@
 import { createMarketSnapshot, type MarketSnapshot } from "@shared/market";
+import { apiUrl, quoteStreamUrl } from "@/lib/api-base";
 
 type QuoteBoard = Pick<MarketSnapshot, "sequence" | "quotes" | "charts">;
 
@@ -29,7 +30,7 @@ export function subscribeQuoteStream(
 function connect(): () => void {
   let latencyMs = snapshot.latencyMs;
   let stopped = false;
-  const source = new EventSource("/api/quotes/stream");
+  const source = new EventSource(quoteStreamUrl());
 
   const publish = (status: MarketSnapshot["status"], board?: QuoteBoard) => {
     if (board) {
@@ -55,7 +56,7 @@ function connect(): () => void {
   const measure = async () => {
     const started = performance.now();
     try {
-      const response = await fetch("/api/ping");
+      const response = await fetch(apiUrl("/api/ping"));
       if (!response.ok || stopped) return;
       latencyMs = Math.max(1, Math.round(performance.now() - started));
       if (source.readyState === EventSource.OPEN) publish("connected");

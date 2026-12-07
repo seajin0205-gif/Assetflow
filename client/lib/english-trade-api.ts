@@ -1,13 +1,14 @@
-import type {
-  AccountResponse,
-  OrderResponse,
-  PlaceOrderRequest,
-  ProblemDetails,
+import {
+  CSRF_HEADER_NAME,
+  CSRF_HEADER_VALUE,
+  type AccountResponse,
+  type AuthResponse,
+  type OrderResponse,
+  type PlaceOrderRequest,
+  type ProblemDetails,
 } from "@shared/api";
 import type { ChartPoint, LiveQuote, QuoteSymbol } from "@shared/market";
-
-/** Demo account already seeded by the order service. */
-export const ENGLISH_TRADE_ACCOUNT_ID = "demo";
+import { quoteStreamUrl, readApiBase } from "@/lib/api-base";
 
 export const englishTradeMessages = {
   connecting: "Connecting",
@@ -73,15 +74,15 @@ type QuoteStreamSource = {
 export function createEnglishTradeClient(options?: {
   fetch?: FetchLike;
   baseUrl?: string;
-  accountId?: string;
 }) {
   const fetchImpl = options?.fetch ?? fetch;
-  const baseUrl = options?.baseUrl ?? "";
-  const accountId = options?.accountId ?? ENGLISH_TRADE_ACCOUNT_ID;
+  const baseUrl = readApiBase(options?.baseUrl);
 
-  const accountHeaders = (idempotencyKey?: string) => {
+  const accountHeaders = (method: string, idempotencyKey?: string) => {
     const headers = new Headers();
-    headers.set("X-User-Id", accountId);
+    if (method !== "GET" && method !== "HEAD") {
+      headers.set(CSRF_HEADER_NAME, CSRF_HEADER_VALUE);
+    }
     if (idempotencyKey) headers.set("Idempotency-Key", idempotencyKey);
     return headers;
   };
@@ -122,10 +123,16 @@ export function createEnglishTradeClient(options?: {
     idempotencyKey?: string,
   ): Promise<TradeResult<T>> {
     try {
-      const headers = accountHeaders(idempotencyKey);
+      const method = (init.method ?? "GET").toUpperCase();
+      const headers = accountHeaders(method, idempotencyKey);
       const extra = new Headers(init.headers);
       extra.forEach((value, key) => headers.set(key, value));
-      const response = await fetchImpl(`${baseUrl}${path}`, { ...init, headers });
+      const credentials = pathNeedsCredentials(path) ? "include" : "same-origin";
+      const response = await fetchImpl(`${baseUrl}${path}`, {
+        ...init,
+        headers,
+        credentials,
+      });
       return await read<T>(response);
     } catch {
       return {
@@ -160,7 +167,29 @@ export function createEnglishTradeClient(options?: {
         { method: "DELETE" },
         idempotencyKey,
       ),
+    register: (email: string, password: string) =>
+      send<AuthResponse>("/api/auth/register", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ email, password }),
+      }),
+    login: (email: string, password: string) =>
+      send<AuthResponse>("/api/auth/login", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ email, password }),
+      }),
+    logout: () => send<null>("/api/auth/logout", { method: "POST" }),
+    me: () => send<AuthResponse>("/api/auth/me", { method: "GET" }),
   };
+}
+
+function pathNeedsCredentials(path: string): boolean {
+  return (
+    path.startsWith("/api/account") ||
+    path.startsWith("/api/orders") ||
+    path.startsWith("/api/auth")
+  );
 }
 
 export function createIdempotencyKey(): string {
@@ -208,10 +237,13 @@ export function orderFingerprint(body: PlaceOrderRequest): string {
   });
 }
 
+function openQuoteStream(): QuoteStreamSource {
+  return new EventSource(quoteStreamUrl()) as unknown as QuoteStreamSource;
+}
+
 export function connectQuoteStream(
   handlers: QuoteStreamHandlers,
-  open: () => QuoteStreamSource = () =>
-    new EventSource("/api/quotes/stream") as unknown as QuoteStreamSource,
+  open: () => QuoteStreamSource = openQuoteStream,
 ): () => void {
   const source = open();
   source.onmessage = (event) => {

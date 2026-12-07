@@ -1,5 +1,5 @@
 import { Router } from "express";
-import type { Request, RequestHandler } from "express";
+import type { Request, RequestHandler, Response } from "express";
 import type { DatabaseSync } from "node:sqlite";
 import { z } from "zod";
 import type {
@@ -37,7 +37,7 @@ export function createOrderRouter(db: DatabaseSync): Router {
     "/",
     asyncHandler(async (req, res) => {
       const instance = req.originalUrl;
-      const accountId = readAccountId(req, instance);
+      const accountId = readAccountId(res, instance);
       const idempotencyKey = readIdempotencyKey(req, instance);
       const parsed = placeBody.safeParse(req.body);
       if (!parsed.success) {
@@ -86,7 +86,7 @@ export function createOrderRouter(db: DatabaseSync): Router {
     "/",
     asyncHandler(async (req, res) => {
       const instance = req.originalUrl;
-      const accountId = readAccountId(req, instance);
+      const accountId = readAccountId(res, instance);
       if (!loadAccount(db, accountId)) {
         sendProblem(res, missingAccount(accountId, instance));
         return;
@@ -100,7 +100,7 @@ export function createOrderRouter(db: DatabaseSync): Router {
     "/:id",
     asyncHandler(async (req, res) => {
       const instance = req.originalUrl;
-      const accountId = readAccountId(req, instance);
+      const accountId = readAccountId(res, instance);
       const orderId = readOrderId(req.params.id, instance);
       const outcome = await getOrder(db, accountId, orderId, instance);
       sendOutcome(res, outcome);
@@ -111,7 +111,7 @@ export function createOrderRouter(db: DatabaseSync): Router {
     "/:id",
     asyncHandler(async (req, res) => {
       const instance = req.originalUrl;
-      const accountId = readAccountId(req, instance);
+      const accountId = readAccountId(res, instance);
       const idempotencyKey = readIdempotencyKey(req, instance);
       const orderId = readOrderId(req.params.id, instance);
       const outcome = await cancelOrder(db, {
@@ -134,7 +134,7 @@ export function createAccountRouter(db: DatabaseSync): Router {
     "/",
     asyncHandler(async (req, res) => {
       const instance = req.originalUrl;
-      const accountId = readAccountId(req, instance);
+      const accountId = readAccountId(res, instance);
       const account = loadAccount(db, accountId);
       if (!account) {
         sendProblem(res, missingAccount(accountId, instance));
@@ -181,15 +181,15 @@ function sendOutcome(
   res.status(outcome.status).json(outcome.body as OrderResponse);
 }
 
-function readAccountId(req: Request, instance: string): string {
-  const accountId = req.get("X-User-Id");
-  if (!accountId || !ACCOUNT_PATTERN.test(accountId)) {
+function readAccountId(res: Response, instance: string): string {
+  const accountId = res.locals.accountId;
+  if (typeof accountId !== "string" || !ACCOUNT_PATTERN.test(accountId)) {
     throw new ProblemError(
       problem(
-        400,
-        "invalid-account",
-        "Invalid Account",
-        "Send an X-User-Id header of 1–64 letters, numbers, underscores, or hyphens.",
+        401,
+        "unauthenticated",
+        "Unauthenticated",
+        "Sign in to continue.",
         instance,
       ),
     );

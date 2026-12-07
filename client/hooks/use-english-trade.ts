@@ -96,6 +96,16 @@ export function useEnglishTrade(enabled: boolean) {
   const [orders, setOrders] = useState<EnglishOrder[] | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [cancellingId, setCancellingId] = useState<string | null>(null);
+  const [signedIn, setSignedIn] = useState(false);
+  const [needsSignIn, setNeedsSignIn] = useState(false);
+
+  const noteAuth = useCallback((result: { ok: boolean; status?: number }) => {
+    if (result.ok || result.status !== 401) return false;
+    setSignedIn(false);
+    setNeedsSignIn(true);
+    setNotice(null);
+    return true;
+  }, []);
 
   const applyBoard = useCallback((next: QuoteBoard) => {
     quotesRef.current = next.quotes;
@@ -114,6 +124,9 @@ export function useEnglishTrade(enabled: boolean) {
       client.current.account(),
       client.current.orders(),
     ]);
+    if (noteAuth(accountResult) || noteAuth(orderResult)) {
+      return "unauthenticated";
+    }
     if (isTradeFailure(accountResult)) {
       setNotice(accountResult.message);
       return accountResult.message;
@@ -122,6 +135,8 @@ export function useEnglishTrade(enabled: boolean) {
       setNotice(orderResult.message);
       return orderResult.message;
     }
+    setSignedIn(true);
+    setNeedsSignIn(false);
     setNotice(null);
     setBuyingPower(Number(accountResult.data.buyingPower));
     setHoldings(
@@ -129,7 +144,7 @@ export function useEnglishTrade(enabled: boolean) {
     );
     setOrders(orderResult.data.map(toOrder));
     return null;
-  }, []);
+  }, [noteAuth]);
 
   useEffect(() => {
     if (!enabled) return;
@@ -177,6 +192,10 @@ export function useEnglishTrade(enabled: boolean) {
       try {
         const placed = await client.current.place(body, key);
         if (isTradeFailure(placed)) {
+          if (noteAuth(placed)) {
+            gate.current.fail();
+            return { ok: false, message: placed.message };
+          }
           if (placed.status === 0) {
             gate.current.retry();
             setNotice(placed.message);
@@ -198,7 +217,7 @@ export function useEnglishTrade(enabled: boolean) {
         setSubmitting(false);
       }
     },
-    [reloadLedger],
+    [noteAuth, reloadLedger],
   );
 
   const cancel = useCallback(
@@ -215,6 +234,7 @@ export function useEnglishTrade(enabled: boolean) {
       try {
         const result = await client.current.cancel(orderId, createIdempotencyKey());
         if (isTradeFailure(result)) {
+          if (noteAuth(result)) return { ok: false, message: result.message };
           if (result.status === 0) setNotice(result.message);
           return { ok: false, message: result.message };
         }
@@ -234,8 +254,17 @@ export function useEnglishTrade(enabled: boolean) {
         setCancellingId(null);
       }
     },
-    [reloadLedger],
+    [noteAuth, reloadLedger],
   );
+
+  const signOut = useCallback(async () => {
+    await client.current.logout();
+    setSignedIn(false);
+    setNeedsSignIn(true);
+    setBuyingPower(null);
+    setHoldings(null);
+    setOrders(null);
+  }, []);
 
   return {
     ready: board !== null,
@@ -250,6 +279,9 @@ export function useEnglishTrade(enabled: boolean) {
     cancellingId,
     submit,
     cancel,
+    signedIn: enabled && signedIn,
+    needsSignIn: enabled && needsSignIn,
+    signOut,
   };
 }
 

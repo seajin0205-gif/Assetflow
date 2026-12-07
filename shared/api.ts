@@ -56,3 +56,20 @@ export interface PlaceOrderRequest {
   quantity: number;
   limitPrice?: number;
 }
+
+/**
+ * State-changing requests must send this header. A cross-site HTML form cannot
+ * set a custom header, so the header is checked together with the Origin list.
+ */
+export const CSRF_HEADER_NAME = "X-Assetflow-Request";
+export const CSRF_HEADER_VALUE = "1";
+
+export interface AuthUser {
+  id: string;
+  email: string;
+}
+
+export interface AuthResponse {
+  user: AuthUser;
+  accountId: string;
+}

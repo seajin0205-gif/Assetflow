@@ -29,3 +29,8 @@ dist-ssr
 .env
 .env.*
 !.env.example
+
+# Local order database
+*.sqlite
+*.sqlite-shm
+*.sqlite-wal

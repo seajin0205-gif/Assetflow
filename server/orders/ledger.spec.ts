@@ -2,10 +2,12 @@ import { createServer as createHttpServer } from "node:http";
 import { afterEach, describe, expect, it } from "vitest";
 import type { Server } from "node:http";
 import { createServer } from "../index";
+import { openDemoSession, withSession } from "../testing/session";
 import { resetQuoteBoard } from "../quotes/engine";
 import { createDatabase } from "./db";
 
 const servers: Server[] = [];
+let sessionCookie = "";
 
 afterEach(async () => {
   resetQuoteBoard();
@@ -23,10 +25,10 @@ describe("account and quote ledger", () => {
   it("reads buying power and an empty order list from the seeded account", async () => {
     const { url } = await listen();
     const account = await fetch(`${url}/api/account`, {
-      headers: { "X-User-Id": "demo" },
+      headers: { cookie: sessionCookie },
     });
     const orders = await fetch(`${url}/api/orders`, {
-      headers: { "X-User-Id": "demo" },
+      headers: { cookie: sessionCookie },
     });
 
     expect(account.status).toBe(200);
@@ -56,11 +58,10 @@ describe("account and quote ledger", () => {
     const nvda = board.quotes.find((quote) => quote.symbol === "NVDA");
     const placed = await fetch(`${url}/api/orders`, {
       method: "POST",
-      headers: {
+      headers: withSession(sessionCookie, {
         "Content-Type": "application/json",
         "Idempotency-Key": "ledger-market-001",
-        "X-User-Id": "demo",
-      },
+      }),
       body: JSON.stringify({
         symbol: "NVDA",
         side: "buy",
@@ -70,13 +71,13 @@ describe("account and quote ledger", () => {
     });
     const order = (await placed.json()) as { averagePrice: string };
     const account = (await (
-      await fetch(`${url}/api/account`, { headers: { "X-User-Id": "demo" } })
+      await fetch(`${url}/api/account`, { headers: { cookie: sessionCookie } })
     ).json()) as {
       buyingPower: string;
       positions: Array<{ symbol: string; quantity: number }>;
     };
     const orders = (await (
-      await fetch(`${url}/api/orders`, { headers: { "X-User-Id": "demo" } })
+      await fetch(`${url}/api/orders`, { headers: { cookie: sessionCookie } })
     ).json()) as Array<{
       symbol: string;
       status: string;
@@ -127,5 +128,7 @@ async function listen() {
   );
   const address = server.address();
   if (!address || typeof address === "string") throw new Error("missing port");
-  return { url: `http://127.0.0.1:${address.port}` };
+  const url = `http://127.0.0.1:${address.port}`;
+  sessionCookie = await openDemoSession(url);
+  return { url };
 }

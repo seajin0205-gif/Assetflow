@@ -32,8 +32,12 @@ export default defineConfig({
         // External dependencies that should not be bundled
         "express",
         "cors",
-        "node:sqlite",
         "node:crypto",
+        "node:fs",
+        "node:http",
+        "node:path",
+        "node:sqlite",
+        "node:url",
       ],
       output: {
         format: "es",

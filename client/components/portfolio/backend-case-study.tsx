@@ -382,20 +382,27 @@ export function BackendCaseStudy() {
         <div className="mt-8 rounded-[32px] bg-white p-8 shadow-[0_16px_40px_-24px_rgba(15,23,42,0.35)] lg:p-16">
           <div className="flex flex-wrap items-center justify-between gap-4">
             <h3 className="font-display text-xl font-bold leading-8">
-              Request headers
+              Access control
             </h3>
-            <StateBadge state={backendStatus.orders} />
+            <StateBadge state="live" />
           </div>
           <p className="mt-4 max-w-2xl text-sm leading-6 text-slate-500">
-            There is no login session. The account is the X-User-Id header.
+            Sign-up and sign-in take an email and a password. The password is
+            stored as a Node.js crypto scrypt hash. Sign-in creates a random
+            session token, stores only its SHA-256 hash in SQLite, and sets the
+            HttpOnly cookie assetflow_session for 7 days. The server uses that
+            session's user id to open the user's account. Order routes accept
+            only this session. Quote routes stay public.
           </p>
           <dl className="mt-8 grid gap-8 md:grid-cols-2">
             <div>
               <dt className="text-xs font-semibold uppercase leading-4 tracking-widest text-slate-400">
-                X-User-Id
+                Session cookie
               </dt>
               <dd className="mt-2 text-sm leading-6 text-slate-600">
-                Names the account for the order and account routes.
+                Sign-out deletes the session. A missing or expired session
+                returns 401. Another user's order returns 404, and a cancel
+                leaves that order unchanged.
               </dd>
             </div>
             <div>

@@ -1,3 +1,5 @@
+import fs from "node:fs";
+import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 
 /**
@@ -13,6 +15,31 @@ import { DatabaseSync } from "node:sqlite";
  */
 
 const queues = new WeakMap<DatabaseSync, Promise<unknown>>();
+const closed = new WeakSet<DatabaseSync>();
+
+export class DatabaseConfigurationError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "DatabaseConfigurationError";
+  }
+}
+
+/**
+ * File path from ORDER_DB_PATH. Production refuses to fall back to memory.
+ * Development and tests still get `:memory:` when the variable is unset.
+ */
+export function databasePathFromEnv(
+  env: NodeJS.ProcessEnv = process.env,
+): string {
+  const configured = env.ORDER_DB_PATH?.trim();
+  if (configured) return configured;
+  if (env.NODE_ENV === "production") {
+    throw new DatabaseConfigurationError(
+      "ORDER_DB_PATH is required in production. Refusing to start with an in-memory database.",
+    );
+  }
+  return ":memory:";
+}
 
 export type PositionRow = {
   symbol: string;
@@ -26,6 +53,7 @@ export type AccountRow = {
   cashCents: number;
   reservedCashCents: number;
   version: number;
+  userId: string | null;
   positions: PositionRow[];
 };
 
@@ -50,24 +78,67 @@ export type IdempotencyRow = {
   responseJson: string;
 };
 
-const DEMO_CASH_CENTS = 9_583_077;
+/** Paper cash for the dev demo account and for a newly registered user. */
+export const PAPER_CASH_CENTS = 9_583_077;
 
-export function createDatabase(path = ":memory:"): DatabaseSync {
-  const db = new DatabaseSync(path);
+export function createDatabase(databasePath = ":memory:"): DatabaseSync {
+  let location = databasePath;
+  if (location !== ":memory:") {
+    location = path.resolve(location);
+    fs.mkdirSync(path.dirname(location), { recursive: true });
+  }
+  const db = new DatabaseSync(location);
   db.exec("PRAGMA foreign_keys = ON");
   db.exec("PRAGMA busy_timeout = 5000");
+  // WAL does not change BEGIN IMMEDIATE / COMMIT / ROLLBACK. The order
+  // transaction still commits or rolls back as one unit, and the writer
+  // queue still serializes those transactions on this connection. WAL only
+  // keeps a reader such as /health from blocking on the commit. A memory
+  // database ignores the pragma and stays in memory mode. synchronous stays
+  // at SQLite's default so a commit is still durable.
+  db.exec("PRAGMA journal_mode = WAL");
   migrate(db);
   seedDemo(db);
+  warnUnownedAccounts(db);
   return db;
 }
 
 let shared: DatabaseSync | undefined;
 
 export function getSharedDatabase(): DatabaseSync {
-  if (!shared) {
-    shared = createDatabase(process.env.ORDER_DB_PATH || ":memory:");
+  if (!shared || closed.has(shared)) {
+    shared = createDatabase(databasePathFromEnv());
   }
   return shared;
+}
+
+/**
+ * Closes the connection after the current writer-queue transaction finishes.
+ * A later transaction on this connection fails instead of reopening it.
+ */
+export async function closeDatabase(db: DatabaseSync): Promise<void> {
+  if (closed.has(db)) return;
+  const previous = queues.get(db) ?? Promise.resolve();
+  const run = previous.then(async () => {
+    if (closed.has(db)) return;
+    closed.add(db);
+    if (shared === db) shared = undefined;
+    db.close();
+  });
+  queues.set(
+    db,
+    run.then(
+      () => undefined,
+      () => undefined,
+    ),
+  );
+  return run;
+}
+
+export async function closeSharedDatabase(): Promise<void> {
+  const current = shared;
+  if (!current) return;
+  await closeDatabase(current);
 }
 
 export function transact<T>(
@@ -106,7 +177,7 @@ export function loadAccount(
 ): AccountRow | null {
   const row = db
     .prepare(
-      `SELECT id, cash_cents, reserved_cash_cents, version
+      `SELECT id, cash_cents, reserved_cash_cents, version, user_id
          FROM accounts
         WHERE id = ?`,
     )
@@ -116,6 +187,7 @@ export function loadAccount(
         cash_cents: number;
         reserved_cash_cents: number;
         version: number;
+        user_id: string | null;
       }
     | undefined;
 
@@ -140,6 +212,7 @@ export function loadAccount(
     cashCents: row.cash_cents,
     reservedCashCents: row.reserved_cash_cents,
     version: row.version,
+    userId: row.user_id,
     positions: positions.map((position) => ({
       symbol: position.symbol,
       quantity: position.quantity,
@@ -382,10 +455,59 @@ function migrate(db: DatabaseSync): void {
       created_at TEXT NOT NULL,
       PRIMARY KEY (account_id, idempotency_key, scope)
     );
+
+    CREATE TABLE IF NOT EXISTS users (
+      id TEXT PRIMARY KEY,
+      email TEXT NOT NULL UNIQUE,
+      password_hash TEXT NOT NULL,
+      created_at TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS sessions (
+      id TEXT PRIMARY KEY,
+      user_id TEXT NOT NULL,
+      secret_hash TEXT NOT NULL UNIQUE,
+      expires_at TEXT NOT NULL,
+      created_at TEXT NOT NULL,
+      FOREIGN KEY (user_id) REFERENCES users(id)
+    );
+
+    CREATE INDEX IF NOT EXISTS sessions_user_id ON sessions(user_id);
   `);
+
+  const columns = db.prepare(`PRAGMA table_info(accounts)`).all() as Array<{
+    name: string;
+  }>;
+  if (!columns.some((column) => column.name === "user_id")) {
+    db.exec(
+      `ALTER TABLE accounts ADD COLUMN user_id TEXT REFERENCES users(id)`,
+    );
+  }
+  db.exec(
+    `CREATE UNIQUE INDEX IF NOT EXISTS accounts_user_id ON accounts(user_id)`,
+  );
+}
+
+function warnUnownedAccounts(db: DatabaseSync): void {
+  if (process.env.NODE_ENV !== "production") return;
+  const rows = db
+    .prepare(`SELECT id FROM accounts WHERE user_id IS NULL ORDER BY id`)
+    .all() as Array<{ id: string }>;
+  if (rows.length === 0) return;
+  console.error(
+    `Accounts without an owner were left unchanged (${rows
+      .map((row) => row.id)
+      .join(
+        ", ",
+      )}). Assign accounts.user_id to a users.id manually. This process will not invent an owner.`,
+  );
 }
 
 function seedDemo(db: DatabaseSync): void {
+  // The server bundle replaces this comparison with true, so a production
+  // process never inserts the demo account even if NODE_ENV was left unset.
+  if (process.env.NODE_ENV === "production") return;
+
   const existing = db
     .prepare(`SELECT id FROM accounts WHERE id = ?`)
     .get("demo");
@@ -394,7 +516,7 @@ function seedDemo(db: DatabaseSync): void {
   db.prepare(
     `INSERT INTO accounts (id, cash_cents, reserved_cash_cents, version)
      VALUES (?, ?, 0, 0)`,
-  ).run("demo", DEMO_CASH_CENTS);
+  ).run("demo", PAPER_CASH_CENTS);
 
   const insert = db.prepare(
     `INSERT INTO positions (account_id, symbol, quantity, avg_cost_cents, reserved_quantity)
