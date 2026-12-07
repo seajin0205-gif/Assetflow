@@ -1,10 +1,13 @@
-import { Link } from "react-router-dom";
+import { Link, useLocation } from "react-router-dom";
 import { Bell, Search, User } from "lucide-react";
 import { ThemeToggle } from "@/components/theme-toggle";
 import { useEmbedMode } from "@/hooks/use-embed-mode";
+import { dashboardDestinations } from "@/lib/dashboard-links";
 
 export function DashboardHeader() {
   const isEmbed = useEmbedMode();
+  const { pathname } = useLocation();
+  const links = dashboardDestinations(pathname);
 
   return (
     <header className="sticky top-0 z-50 border-b border-subtle bg-white/80 backdrop-blur-xl dark:bg-background/75">
@@ -35,14 +38,14 @@ export function DashboardHeader() {
 
         <div className="flex items-center gap-2 sm:gap-4">
           {!isEmbed && (
-            <Link to="/en/portfolio" className="btn-ghost hidden sm:inline-flex">
+            <Link to={links.portfolio} className="btn-ghost hidden sm:inline-flex">
               Portfolio
             </Link>
           )}
           <button type="button" className="btn-ghost hidden sm:inline-flex">
             Import
           </button>
-          <Link to="/en/trade" className="btn-primary">
+          <Link to={links.trade} className="btn-primary">
             New trade
           </Link>
         </div>

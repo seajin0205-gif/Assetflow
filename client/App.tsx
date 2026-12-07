@@ -23,6 +23,7 @@ const App = () => (
         <BrowserRouter>
           <Routes>
             <Route path="/" element={<Index />} />
+            <Route path="/en" element={<Index />} />
             <Route path="/trade" element={<Trade locale="ko" />} />
             <Route path="/en/trade" element={<Trade locale="en" />} />
             <Route path="/portfolio" element={<Portfolio />} />

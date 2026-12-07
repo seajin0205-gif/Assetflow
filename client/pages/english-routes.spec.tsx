@@ -20,6 +20,7 @@ describe("english page routes", () => {
     expect(app).toContain(
       '<Route path="/en/portfolio" element={<Portfolio />} />',
     );
+    expect(app).toContain('<Route path="/en" element={<Index />} />');
   });
 
   it("renders the English trade ticket and the Korean trade ticket", () => {
